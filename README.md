@@ -2,8 +2,6 @@
 
 MATRiX XGB 机器狗在 mjlab 复杂地形上的速度跟踪训练，actor 使用高度图。
 
-以平地实验 `../xgb_flat_ppo/xgb_flat_cc` 为起点，机器人配置（模型、kp=20/kd=0.7、28 Nm、动作缩放 0.25、默认姿势）原样沿用；把平地版删掉的 mjlab 地形配置全部恢复，名字换成 XGB 模型里的实际名字。
-
 ## 下载和安装
 
 以下命令适用于 Linux x86_64 训练机。实验使用 Python 3.13、NVIDIA GPU 和 CUDA 13.0 版 PyTorch。先用 `nvidia-smi` 确认系统能识别显卡，并确认驱动支持 CUDA 13.0。准备好 Git 和 uv（本实验使用 uv 0.13.6）。[uv 安装说明](https://docs.astral.sh/uv/getting-started/installation/)
@@ -48,12 +46,22 @@ bash run_train.sh
 bash run_train.sh --env.scene.num-envs 64 --agent.max-iterations 2
 ```
 
-训练日志和权重默认由 Git 忽略。回放时，选择自己训练生成的 `model_*.pt`，或使用同事提供的同任务权重，将下例中的路径替换为实际文件。
+以下命令使用仓库随附的最后一次迭代权重回放。也可以将权重路径换成自己训练生成的 `model_*.pt`。
 
 ```bash
 .mjlab/.venv/bin/python play.py Mjlab-Velocity-Rough-XGB \
-  --checkpoint-file /path/to/model_XXXX.pt
+  --checkpoint-file checkpoints/model_9999.pt
 ```
+
+### 手动控制机器狗
+
+运行 `play_manual.py` 可以在仿真中用键盘控制机器狗：
+
+```bash
+.mjlab/.venv/bin/python play_manual.py --checkpoint-file checkpoints/model_9999.pt
+```
+
+点击启动脚本的终端窗口，让它接收按键。每按一次键就调整一次目标速度，松开后保持当前指令。`W/S` 控制前进和后退，`A/D` 控制左右平移，`Q/E` 控制左右转向。按 `X` 或 `0` 将目标速度清零。
 
 ## 相对平地实验的变化
 
