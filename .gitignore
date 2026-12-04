@@ -1,0 +1,6 @@
+/.mjlab/
+/.venv/
+/logs/
+/MUJOCO_LOG.TXT
+__pycache__/
+*.py[cod]

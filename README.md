@@ -1,0 +1,86 @@
+# xgb_complex_terrain
+
+MATRiX XGB 机器狗在 mjlab 复杂地形上的速度跟踪训练，actor 使用高度图。
+
+以平地实验 `../xgb_flat_ppo/xgb_flat_cc` 为起点，机器人配置（模型、kp=20/kd=0.7、28 Nm、动作缩放 0.25、默认姿势）原样沿用；把平地版删掉的 mjlab 地形配置全部恢复，名字换成 XGB 模型里的实际名字。
+
+## 下载和安装
+
+以下命令适用于 Linux x86_64 训练机。实验使用 Python 3.13、NVIDIA GPU 和 CUDA 13.0 版 PyTorch。先用 `nvidia-smi` 确认系统能识别显卡，并确认驱动支持 CUDA 13.0。准备好 Git 和 uv（本实验使用 uv 0.13.6）。[uv 安装说明](https://docs.astral.sh/uv/getting-started/installation/)
+
+从 GitLab 项目页复制 SSH 或 HTTPS 克隆地址，替换第一行引号里的文字。以下命令均从项目根目录运行。
+
+```bash
+git clone '替换为本项目的 GitLab 克隆地址' xgb_complex_terrain
+cd xgb_complex_terrain
+```
+
+训练入口和任务配置依赖 mjlab。首次安装时，下载实验使用的源码提交，将仓库自带的依赖锁文件复制到 mjlab 目录，然后用 uv 创建训练环境。
+
+```bash
+git clone https://github.com/mujocolab/mjlab.git .mjlab
+git -C .mjlab checkout --detach 8bb2bc9e187797689ec82c78c35019afd2fd0376
+cp env/uv.lock .mjlab/uv.lock
+uv python install 3.13
+uv sync --project .mjlab --python 3.13 --locked --no-dev --extra cu130
+```
+
+uv 会将 mjlab、PyTorch、MuJoCo、MuJoCo Warp 和 RSL-RL 等依赖装入 `.mjlab/.venv/`。`env/reference.freeze.txt` 是原机器的环境快照，其中含有本地路径，复现环境时请使用上面的锁文件命令。
+
+## 验证安装
+
+```bash
+.mjlab/.venv/bin/python -c 'import torch; assert torch.cuda.is_available(), "PyTorch 无法访问 CUDA"; print(torch.__version__, torch.cuda.get_device_name(0))'
+.mjlab/.venv/bin/python checks/check_model.py
+```
+
+第一条命令应打印 PyTorch 版本和显卡名称。第二条会加载仓库内的 XGB 模型，打印关节、执行器、站立高度和接触信息。XML、网格和清单均在 `xgb_ct/assets/`，只有重新生成这些资产时才需要 MATRiX 的 `UeSim/Content/model/xgb/` 源目录。
+
+## 训练与回放
+
+```bash
+bash run_train.sh
+```
+
+默认并行运行 4096 个环境，日志和权重写入 `logs/rsl_rl/xgb_complex_terrain/<运行时间>/`。首次检查训练流程或显存有限时，可以减少环境数和迭代数。
+
+```bash
+bash run_train.sh --env.scene.num-envs 64 --agent.max-iterations 2
+```
+
+训练日志和权重默认由 Git 忽略。回放时，选择自己训练生成的 `model_*.pt`，或使用同事提供的同任务权重，将下例中的路径替换为实际文件。
+
+```bash
+.mjlab/.venv/bin/python play.py Mjlab-Velocity-Rough-XGB \
+  --checkpoint-file /path/to/model_XXXX.pt
+```
+
+## 相对平地实验的变化
+
+| 项目 | 平地 | 本实验 |
+|---|---|---|
+| 地形 | plane | mjlab `ROUGH_TERRAINS_CFG`：平地 20%、上/下金字塔台阶 40%（0–0.1 m）、上/下斜坡 20%、随机起伏 10%、波浪 10%；10×20 块，每块 8 m |
+| 地形课程 | 无 | `terrain_levels`，初始最高 5 级 |
+| actor 观测 | 48 维 | 235 维 = 48 + 高度图 187 |
+| critic 观测 | — | 259 维 |
+| 碰撞惩罚 | 无 | `*_KNEE_collision` 触地、`base_collision` 触地、自碰撞，各 −0.1 |
+| 终止 | 倾斜 > 70° | `*_HIP_collision`（大腿）触地、越出地形边界、超时 |
+| upright 奖励 | 世界竖直 | 参考地形法向 |
+| 仿真 | ccd 50、maxmatch 64 | ccd 500、maxmatch 500 |
+
+奖励权重、命令与速度课程、域随机化、推搡、PPO 参数与平地实验相同。平地 checkpoint 观测维度不同，不能续训。
+
+## 高度图（部署对齐用）
+
+- 传感器 `terrain_scan`：从 `base_link` 向下打射线，网格 1.6 m（前后 x）× 1.0 m（左右 y），分辨率 0.1 m，共 17×11 = 187 点，网格只跟随机身 yaw，不随 roll/pitch 倾斜。
+- 观测值 = 射线命中距离 ÷ 5.0（`max_distance`），训练时 actor 加 ±0.1 均匀噪声。
+- 点的排列顺序以 mjlab `GridPatternCfg` 为准，部署端的深度相机/建图输出需要按同样的顺序和量纲生成。
+
+## 文件
+
+- `prepare_assets.py`：从 `UeSim/Content/model/xgb` 复制官方模型到 `xgb_ct/assets`，添加足端站点和 IMU。生成结果与平地实验一致。
+- `xgb_ct/xgb_constants.py`：XGB 机器人配置，与平地实验相同。
+- `xgb_ct/env_cfgs.py`：`xgb_rough_env_cfg()`。
+- `xgb_ct/rl_cfg.py`：PPO 配置，`experiment_name="xgb_complex_terrain"`，10000 次迭代，种子 42。
+- `train.py` / `play.py`：注册任务 `Mjlab-Velocity-Rough-XGB` 后调用 mjlab 自带脚本。
+- `checks/check_model.py`：静态检查。

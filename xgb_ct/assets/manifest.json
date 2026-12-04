@@ -1,0 +1,24 @@
+{
+  "source": "/mnt/MATRiX_v1.1.2/UeSim/Content/model/xgb/xgb.xml",
+  "source_sha256": "65c94cd6c84045ca7257aa85f15048bb88560379916e72d3d71030446ad401c8",
+  "files": {
+    "meshes/BASE_LINK.STL": "cd43eae1c3484e8fd923cd509b5ea982e5bec0a5c769594397612fdeb5261b4f",
+    "meshes/FL_ABAD_LINK.STL": "0bdb8f188a8cadb9b5b2c17e07d108b6362eadef14a8f1089f40b00a58b5d282",
+    "meshes/FL_FOOT_LINK.STL": "9544ccccb762910ed352b8ab0ae054d0d8b08635994de002db8c5bdc6d190df6",
+    "meshes/FL_HIP_LINK.STL": "7406bfb44d30874d6c6ece838682d2fcdbbb8daec94c657a7a8ac81ab0efd23e",
+    "meshes/FL_KNEE_LINK.STL": "0ff2e2e5b5a29653b82678d04b65e7ea305fceb1e236ca295a442ed2bf0ce416",
+    "meshes/FR_ABAD_LINK.STL": "4c27666de2b2d695466dca27e689dbda48e0617781e9f9227e8fb97f29cfab8b",
+    "meshes/FR_FOOT_LINK.STL": "1592ea6af91a9d9b3c43eeadb92a06f8693a8d750c863fee2b1312685d77de03",
+    "meshes/FR_HIP_LINK.STL": "f8d8170bf5f833dedcb1c6e2296cc484f4afd801aeea0027ce0e85c384761fc4",
+    "meshes/FR_KNEE_LINK.STL": "906d64347bdfab6db927ba9af850edb1597556b25a42e1a68a40e35070f8d8e0",
+    "meshes/RL_ABAD_LINK.STL": "10370356cce458c033830ee1d018b3b5a89ce0b885e787f2bd31decd2f2d3268",
+    "meshes/RL_FOOT_LINK.STL": "26eed44a883466b775ca28be93884005de766a5e1147fe5ed6c10cb7d66c59e1",
+    "meshes/RL_HIP_LINK.STL": "ea0be1d42b9b3075f79cb725ebb7176ccf341bb95df19b5cb0b50d562e669b92",
+    "meshes/RL_KNEE_LINK.STL": "408ca419a9566cfa804b461fcd65328747f356628c23f31e30c38a9245e5d082",
+    "meshes/RR_ABAD_LINK.STL": "8b02bd22c7b690a39a73d1591722520983b01a74616478ccae3a8c18e70b7967",
+    "meshes/RR_FOOT_LINK.STL": "b8c756e62c1abcc8f1330d12204ed543362e8a1cf42f0d181bf52a1b35301509",
+    "meshes/RR_HIP_LINK.STL": "50c2b3c37f980c0cd6e0ded694d2b9fd6c068be209d9bbaa2735cf9b5ff1a912",
+    "meshes/RR_KNEE_LINK.STL": "aa9cf8e2b59c385f128455450fbbcd39e2a2d43ed1dcf224a5258fc6bb68dea7",
+    "xgb.xml": "799a8f1b8ce17bb84d1e24e25735136af503eecd77e3b83e8ab3d82f21591671"
+  }
+}
