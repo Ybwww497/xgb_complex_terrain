@@ -213,7 +213,6 @@ def main() -> None:
         if "key_callback" in inspect.signature(NativeMujocoViewer.__init__).parameters:  # 如果有key_callback这个参数，就把controller.handle_glfw_key存进字典
           viewer_kwargs["key_callback"] = controller.handle_glfw_key
         NativeMujocoViewer(env, manual_policy, **viewer_kwargs).run()     # 创建viewer, 然后.run运行    **viewer_kwargs是把字典展开成具名参数
-      else:                                                               # .run()结束后，才会调用exit退出，结束监听
       else:
         ViserPlayViewer(env, manual_policy).run()
   except KeyboardInterrupt:      # 异常处理
