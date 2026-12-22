@@ -4,16 +4,16 @@
 
 | 目的 | 入口 |
 | --- | --- |
-| 查看训练好的步态 | `play.py`，加载 `checkpoints/model_9999.pt` |
-| 用键盘给定目标速度 | `play_manual.py`，默认使用 MuJoCo 原生窗口 |
-| 训练新策略 | `bash run_train.sh`，任务 ID 为 `Mjlab-Velocity-Rough-XGB` |
-| 检查模型装配与足端接触 | `checks/check_model.py` |
+| 查看训练好的步态 | `locomotion_controller/play.py`，加载 `locomotion_controller/checkpoints/model_9999.pt` |
+| 用键盘给定目标速度 | `locomotion_controller/play_manual.py`，默认使用 MuJoCo 原生窗口 |
+| 训练新策略 | `bash locomotion_controller/run_train.sh`，任务 ID 为 `Mjlab-Velocity-Rough-XGB` |
+| 检查模型装配与足端接触 | `locomotion_controller/checks/check_model.py` |
 
 ## 下载和安装
 
 以下命令适用于 Linux x86_64 训练机。实验使用 Python 3.13、NVIDIA GPU 和 CUDA 13.0 版 PyTorch。先用 `nvidia-smi` 确认系统能识别显卡，并确认驱动支持 CUDA 13.0。准备好 Git 和 uv（本实验使用 uv 0.13.6）。[uv 安装说明](https://docs.astral.sh/uv/getting-started/installation/)
 
-克隆本仓库，进入包含 `run_train.sh` 的项目根目录，执行下列命令。
+克隆本仓库，进入项目根目录（包含 `README.md` 和 `locomotion_controller/`）。本文所有命令都在根目录执行。
 
 训练入口和任务配置依赖 mjlab。首次安装时，下载实验使用的源码提交，将仓库自带的依赖锁文件复制到 mjlab 目录，然后用 uv 创建训练环境。
 
@@ -31,21 +31,21 @@ uv 会将 mjlab、PyTorch、MuJoCo、MuJoCo Warp 和 RSL-RL 等依赖装入 `.mj
 
 ```bash
 .mjlab/.venv/bin/python -c 'import torch; assert torch.cuda.is_available(), "PyTorch 无法访问 CUDA"; print(torch.__version__, torch.cuda.get_device_name(0))'
-.mjlab/.venv/bin/python checks/check_model.py
+.mjlab/.venv/bin/python locomotion_controller/checks/check_model.py
 ```
 
-第一条命令应打印 PyTorch 版本和显卡名称。第二条会加载仓库内的 XGB 模型，打印关节、执行器、站立高度和接触信息。XML、网格和清单均在 `xgb_ct/assets/`，只有重新生成这些资产时才需要 MATRiX 的 `UeSim/Content/model/xgb/` 源目录。
+第一条命令应打印 PyTorch 版本和显卡名称。第二条会加载仓库内的 XGB 模型，打印关节、执行器、站立高度和接触信息。XML、网格和清单均在 `locomotion_controller/xgb_ct/assets/`，只有重新生成这些资产时才需要 MATRiX 的 `UeSim/Content/model/xgb/` 源目录。
 
 ## 训练
 
 ```bash
-bash run_train.sh
+bash locomotion_controller/run_train.sh
 ```
 
 默认并行运行 4096 个环境，每个环境每轮采样 24 步，最多训练 10000 轮，每 50 轮保存一次权重。日志和权重写入 `logs/rsl_rl/xgb_complex_terrain/<运行时间>/`。首次检查训练流程或显存有限时，可以减少环境数和迭代数。
 
 ```bash
-bash run_train.sh --env.scene.num-envs 64 --agent.max-iterations 2
+bash locomotion_controller/run_train.sh --env.scene.num-envs 64 --agent.max-iterations 2
 ```
 
 ## 回放预训练策略
@@ -53,8 +53,8 @@ bash run_train.sh --env.scene.num-envs 64 --agent.max-iterations 2
 以下命令使用仓库随附的最后一次迭代权重回放。也可以将权重路径换成自己训练生成的 `model_*.pt`。
 
 ```bash
-.mjlab/.venv/bin/python play.py Mjlab-Velocity-Rough-XGB \
-  --checkpoint-file checkpoints/model_9999.pt
+.mjlab/.venv/bin/python locomotion_controller/play.py Mjlab-Velocity-Rough-XGB \
+  --checkpoint-file locomotion_controller/checkpoints/model_9999.pt
 ```
 
 ### 手动控制机器狗
@@ -62,7 +62,7 @@ bash run_train.sh --env.scene.num-envs 64 --agent.max-iterations 2
 运行以下命令，在仿真中用键盘控制机器狗。
 
 ```bash
-.mjlab/.venv/bin/python play_manual.py --checkpoint-file checkpoints/model_9999.pt
+.mjlab/.venv/bin/python locomotion_controller/play_manual.py --checkpoint-file locomotion_controller/checkpoints/model_9999.pt
 ```
 
 点击启动脚本的终端窗口，让它接收按键。每按一次键就调整一次目标速度，松开后保持当前指令。`W/S` 控制前进和后退，`A/D` 控制左右平移，`Q/E` 控制左右转向。按 `X` 或 `0` 将目标速度清零。使用浏览器查看仿真时，在命令末尾加上 `--viewer viser`，仍在终端输入按键。
@@ -89,6 +89,8 @@ bash run_train.sh --env.scene.num-envs 64 --agent.max-iterations 2
 - 点的排列顺序以 mjlab `GridPatternCfg` 为准，部署端的深度相机/建图输出需要按同样的顺序和量纲生成。
 
 ## 核心文件
+
+以下路径都在 `locomotion_controller/` 下。
 
 - `prepare_assets.py`：从 `UeSim/Content/model/xgb` 复制官方模型到 `xgb_ct/assets`，添加足端站点和 IMU。生成结果与平地实验一致。
 - `xgb_ct/xgb_constants.py`：XGB 机器人配置，与平地实验相同。

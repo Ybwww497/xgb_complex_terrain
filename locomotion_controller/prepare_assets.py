@@ -15,7 +15,7 @@ import xml.etree.ElementTree as ET
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
-SOURCE = HERE.parents[1] / "UeSim/Content/model/xgb"
+SOURCE = HERE.parents[2] / "UeSim/Content/model/xgb"
 OUT = HERE / "xgb_ct/assets"
 LEGS = {"FAR": "FR", "FBL": "FL", "RAR": "RR", "RBL": "RL"}
 FOOT_Z = "0 0 -0.21366"
