@@ -17,7 +17,7 @@ from mjlab.sensor import GridPatternCfg
 
 from .lidar import LidarSensor
 from .localization import DeadReckoning
-from .mapping import HeightMap, rotate_xy
+from .mapping import HeightMap, LocalGrid, rotate_xy
 
 if TYPE_CHECKING:
   from mjlab.envs import ManagerBasedRlEnv
@@ -25,6 +25,7 @@ if TYPE_CHECKING:
 
 @dataclass
 class PerceptionCfg:
+  dt: float = 0.02  # s，两次扫描的间隔，即运控周期 [现有]
   range_noise: float = 0.02  # m，标准差 [自定]
   point_dropout: float = 0.05  # [自定]
   gyro_noise: float = 0.2  # rad/s，均匀 [现有]
@@ -61,6 +62,7 @@ class Perception:
     n, device = env.num_envs, env.device
     self.loc = DeadReckoning(n, device)
     self.map = HeightMap(n, device)
+    self.grid = LocalGrid(device)
     self.truth_ratio = 0.0
     """用真值位姿拼地图的狗占比，由课程设置；默认 0，即全部速度推算。"""
     self.force_blackout = False
@@ -139,7 +141,7 @@ class Perception:
   # 各步骤。
 
   def _localize(self) -> None:
-    cfg, data, dt = self.cfg, self.robot.data, self.env.step_dt
+    cfg, data, dt = self.cfg, self.robot.data, self.cfg.dt
     gyro = data.root_link_ang_vel_b
     gyro = gyro + (torch.rand_like(gyro) * 2.0 - 1.0) * cfg.gyro_noise
     gyro[:, 2] += self._gyro_bias
@@ -204,7 +206,7 @@ class Perception:
       self._frame_v[:] = False
 
   def _sample_local_grid(self) -> None:
-    cfg, dt = self.cfg, self.env.step_dt
+    cfg, dt = self.cfg, self.cfg.dt
     joint_pos = self.robot.data.joint_pos_biased
     joint_pos = joint_pos + (torch.rand_like(joint_pos) * 2.0 - 1.0) * cfg.joint_noise
     self.drop.copy_(self._foot_drop(joint_pos, self.gravity))
@@ -240,7 +242,14 @@ class Perception:
     self.seen.copy_(seen)
     self.heights.copy_(torch.where(seen, height, self.drop.unsqueeze(-1)))
 
-  def navigation_map(self) -> torch.Tensor:
-    """给导航的 [B, 2, 40, 40]，见 HeightMap.navigation_map。"""
-    ground_z = self.loc.pos[:, 2] - self.drop
-    return self.map.navigation_map(self.loc.pos, self.loc.yaw, ground_z)
+  def to_start_frame(self, xy_w: torch.Tensor) -> torch.Tensor:
+    """世界系的点换算到本局起点坐标系（起点为原点，起始朝向为 x 轴）。用来下达目标点。"""
+    d = xy_w - self._start_pos[:, :2]
+    c, s = torch.cos(self._start_yaw), torch.sin(self._start_yaw)
+    return torch.stack([c * d[:, 0] + s * d[:, 1], -s * d[:, 0] + c * d[:, 1]], dim=-1)
+
+  def local_view(self) -> tuple[torch.Tensor, torch.Tensor]:
+    """给导航的地图 [B, 2, 40, 40] 和安全层用的射线 [B, 60]，见 LocalGrid。"""
+    height, seen = self.map.lookup(self.grid.points(self.loc.pos[:, :2], self.loc.yaw))
+    height = height - (self.loc.pos[:, 2] - self.drop).unsqueeze(-1)
+    return self.grid.navigation_map(height, seen), self.grid.rays(height, seen)

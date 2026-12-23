@@ -108,6 +108,45 @@ XGB_TASK=Mjlab-Velocity-Lidar-XGB bash locomotion_controller/run_train.sh
 | `perception/` | 虚拟雷达、速度推算、高度图，运控和导航共用 |
 | `locomotion_controller/lidar_loco/` | 新运控的环境、模型、PPO |
 | `locomotion_controller/xgb_ct/` | 原有任务和机器人模型 |
+| `navigation/env/` | 导航的场景、动作、观测、奖励、终止条件 |
+| `navigation/model/` | 地图编码器、策略、安全层、PPO |
+
+## 导航（进行中，分支 `lidar-nav`）
+
+任务 `Mjlab-Navigation-XGB`。给定终点相对位置，导航网络每 0.1 s 输出一次速度指令 (vx, vy, wz)，交给冻结的雷达版运控执行。地图、线速度和位置都来自雷达与速度推算，仿真真值只用于奖励、终止判定和 critic。
+
+```
+8×8 m 局部地图（2×40×40）→ 3 层卷积 + MLP ─┐
+10 帧状态（重力、角速度、估计速度、上次指令、终点）┴→ MLP → 原始指令、α → 安全层 → 平滑 → 截断 → 运控
+雷达高度图 → 360° 共 60 条射线 ────────────────────────────────┘
+```
+
+```bash
+# 1. 检查环境和安全层。不需要新运控：不给 --loco 时用旧运控代替
+.mjlab/.venv/bin/python navigation/checks/check_navigation.py
+# 2. 新运控验收通过后，用它再检查一遍
+.mjlab/.venv/bin/python navigation/checks/check_navigation.py --loco <运控 model_9999.pt>
+# 3. 试跑：先 64 个环境，再 2048 个环境 100 轮，估算时长和显存
+.mjlab/.venv/bin/python navigation/train.py --loco <运控 model_9999.pt> --env.scene.num-envs 64 --agent.max-iterations 5
+.mjlab/.venv/bin/python navigation/train.py --loco <运控 model_9999.pt> --agent.max-iterations 100
+# 4. 正式训练 2000 轮
+.mjlab/.venv/bin/python navigation/train.py --loco <运控 model_9999.pt>
+# 5. 验收：四种方法对比；录三段视频
+.mjlab/.venv/bin/python navigation/evaluate.py logs/rsl_rl/xgb_navigation/<运行时间>/model_1999.pt --loco <运控 model_9999.pt>
+.mjlab/.venv/bin/python navigation/demo.py logs/rsl_rl/xgb_navigation/<运行时间>/model_1999.pt --loco <运控 model_9999.pt>
+```
+
+场景是 10 × 10 m 的房间，10 级难度 × 10 列（平地 4、台阶 2、斜坡 2、起伏 2），障碍高 0.4 ~ 1.0 m，起点到终点保证有 ≥ 1.0 m 宽的通道，且直线上必有障碍。
+
+**安全层与 SEA-Nav 的不同**（思路来自其 `ExactLSECBFLayer`，代码重写）：
+- 分母用 `1e-3`，不用 `+1`。`‖Lg_h‖` 约为 1，`+1` 会使修正量减半：以 1 m/s 正对墙、离墙 0.43 m 时仍剩 0.54 m/s，改后为 0。
+- 修正量上限 1.5 m/s，防止窄通道中间两侧抵消时修正量突然变大。
+- 射线方向与实际射线一致（360°、每 6° 一条），不使用默认的 ±90°。
+- 原始指令先用 tanh 限制在可执行范围内，否则有上限的修正拦不住过大的指令。
+
+已知限制：
+- 雷达看不到身后，后退时安全层只能靠之前看到的地图，不能保证不撞。
+- 安全层假设指令立即生效，只是辅助，不保证绝对不撞。
 
 ## 相对平地实验的变化
 

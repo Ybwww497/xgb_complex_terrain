@@ -30,7 +30,7 @@ HEIGHT_SCALE = 0.2  # [现有] 1 / terrain_scan.max_distance
 OBSTACLES = "sparse_obstacles"
 
 
-def _robot_spec() -> mujoco.MjSpec:
+def robot_spec() -> mujoco.MjSpec:
   """把狗的碰撞体移到几何组 3，雷达只扫组 0，便不会打到自己的腿。
 
   几何组只影响射线和显示，不影响接触。真实雷达会扫到腿，这是第一版的简化。
@@ -44,7 +44,7 @@ def _robot_spec() -> mujoco.MjSpec:
 
 def lidar_loco_env_cfg(play: bool = False) -> ManagerBasedRlEnvCfg:
   cfg = xgb_rough_env_cfg(play=play)
-  cfg.scene.entities["robot"].spec_fn = _robot_spec
+  cfg.scene.entities["robot"].spec_fn = robot_spec
 
   base = ObjRef(type="body", name=BASE_BODY, entity="robot")
   cfg.scene.sensors += (

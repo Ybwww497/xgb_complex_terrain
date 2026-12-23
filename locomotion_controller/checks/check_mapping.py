@@ -76,7 +76,7 @@ def boxes_found(env, mask: torch.Tensor) -> dict[str, list[int]]:
 def snapshot(env, i: int) -> dict[str, np.ndarray]:
   """第 i 只狗的点云、雷达高度图和真值高度图。"""
   p = env.perception
-  nav = p.navigation_map()[i].cpu().numpy()
+  nav = p.local_view()[0][i].cpu().numpy()
   foot = float(env.scene["robot"].data.root_link_pos_w[i, 2] - p.drop[i])
   truth = np.clip(true_map(env, i) - foot, -1, 1)
   cloud = []

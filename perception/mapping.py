@@ -33,12 +33,6 @@ class HeightMap:
     self._slots = torch.arange(self.n, device=device)
     self._env_base = (torch.arange(num_envs, device=device) * self.n**2).unsqueeze(-1)
 
-    side = round(8.0 / 0.1)  # [ROAM p15] 导航用 8 × 8 m
-    axis = (torch.arange(side, device=device) + 0.5) * 0.1 - 4.0
-    gx, gy = torch.meshgrid(axis.flip(0), axis.flip(0), indexing="ij")
-    self._nav_side = side
-    self._nav_xy = torch.stack([gx.flatten(), gy.flatten()], dim=-1)
-
   def reset(self, env_ids) -> None:
     self._seen[: self._dummy].view(self.num_envs, -1)[env_ids] = False
 
@@ -78,18 +72,63 @@ class HeightMap:
     index = self._flat_index(cell, torch.ones_like(cell[..., 0], dtype=torch.bool))
     return self._height[index], self._seen[index]
 
-  def navigation_map(
-    self, pos: torch.Tensor, yaw: torch.Tensor, ground_z: torch.Tensor
-  ) -> torch.Tensor:
-    """给导航的 [B, 2, 40, 40]：相对脚下地面的高度（截断到 ±1 m）、是否看到过。
 
-    第 0 行在正前方，第 0 列在左侧。0.2 m 一格，取格内最高点。[自定]
+class LocalGrid:
+  """以狗为中心、随偏航旋转的 8 × 8 m 网格，0.1 m 一格，第 0 行在正前方，第 0 列在左侧。
+
+  雷达高度图和仿真真值都用它生成导航地图和射线，保证两者的计算方法相同。
+  """
+
+  size = 80  # 8 m [ROAM p15] / 0.1 m [现有]
+  num_rays = 60  # 360°，每 6° 一条 [自定]，间隔同 [SEA go2_pos_config.py:ray2d]
+  max_range = 3.0  # m [SEA go2_pos_config.py:ray2d]
+  step_limit = 0.20  # m，相邻格高差超过它就不可通行 [自定]，依据见方案 8.4 节
+  near_range, near_height = 0.6, 0.35  # m [自定]，见 rays
+
+  def __init__(self, device: str) -> None:
+    axis = 4.0 - (torch.arange(self.size, device=device) + 0.5) * 0.1
+    gx, gy = torch.meshgrid(axis, axis, indexing="ij")
+    self.xy = torch.stack([gx.flatten(), gy.flatten()], dim=-1)
+    """[6400, 2] 各格中心在机身偏航系中的位置。"""
+    self.angles = torch.arange(self.num_rays, device=device) * (
+      2.0 * math.pi / self.num_rays
+    )
+    """[60] 射线方向，0 为正前方，逆时针（向左）为正。"""
+    self._ranges = torch.arange(1, round(self.max_range / 0.05) + 1, device=device) * 0.05
+    x = self.angles.cos().unsqueeze(-1) * self._ranges
+    y = self.angles.sin().unsqueeze(-1) * self._ranges
+    row, col = (((4.0 - v) / 0.1).floor().long() for v in (x, y))
+    self._ray_cells = (row * self.size + col).flatten()
+    self._near = self.xy.norm(dim=-1) < self.near_range
+
+  def points(self, pos_xy: torch.Tensor, yaw: torch.Tensor) -> torch.Tensor:
+    """各格中心在 pos_xy、yaw 所在坐标系中的位置 [B, 6400, 2]。"""
+    return rotate_xy(self.xy, yaw) + pos_xy.unsqueeze(1)
+
+  def navigation_map(self, height: torch.Tensor, seen: torch.Tensor) -> torch.Tensor:
+    """[B, 6400] 相对脚下地面的高度 → [B, 2, 40, 40]：高度（截断到 ±1 m）、是否看到过。
+
+    0.2 m 一格，取格内最高点。[自定]
     """
-    xy = rotate_xy(self._nav_xy, yaw) + pos[:, None, :2]
-    height, seen = self.lookup(xy)
-    height = (height - ground_z.unsqueeze(-1)).clamp(-1.0, 1.0)
-    shape = (self.num_envs, 1, self._nav_side, self._nav_side)
-    height = torch.where(seen, height, -2.0).view(shape)
-    height = torch.nn.functional.max_pool2d(height, 2)
-    seen = height > -1.5
-    return torch.cat([torch.where(seen, height, 0.0), seen.float()], dim=1)
+    grid = torch.where(seen, height.clamp(-1.0, 1.0), -2.0)
+    grid = grid.view(-1, 1, self.size, self.size)
+    grid = torch.nn.functional.max_pool2d(grid, 2)
+    seen = grid > -1.5
+    return torch.cat([torch.where(seen, grid, 0.0), seen.float()], dim=1)
+
+  def rays(self, height: torch.Tensor, seen: torch.Tensor) -> torch.Tensor:
+    """[B, 6400] 高度 → [B, 60] 各方向到最近的不可通行格子的距离，没有则为 3 m。
+
+    比周围 3 × 3 格中最低处高出 step_limit 以上的格子不可通行。没看到的格子不算障碍。
+    贴近障碍时，它前面的地面落在雷达盲区里，周围没有低处可比，因此 near_range 内比脚下
+    地面高 near_height 以上的格子也算不可通行。两个数值使最陡的斜坡（0.6 m × 0.5 = 0.3 m）
+    不被误判，又低于最矮的障碍 0.4 m。
+    """
+    shape = (-1, 1, self.size, self.size)
+    low = torch.where(seen, height, 1e3).view(shape)
+    low = -torch.nn.functional.max_pool2d(-low, 3, stride=1, padding=1)
+    blocked = height - low.flatten(1) > self.step_limit
+    blocked = seen & (blocked | (self._near & (height > self.near_height)))
+    hit = blocked[:, self._ray_cells].view(-1, self.num_rays, len(self._ranges))
+    first = self._ranges[hit.float().argmax(dim=-1)]
+    return torch.where(hit.any(dim=-1), first, self.max_range)
