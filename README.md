@@ -67,6 +67,48 @@ bash locomotion_controller/run_train.sh --env.scene.num-envs 64 --agent.max-iter
 
 点击启动脚本的终端窗口，让它接收按键。每按一次键就调整一次目标速度，松开后保持当前指令。`W/S` 控制前进和后退，`A/D` 控制左右平移，`Q/E` 控制左右转向。按 `X` 或 `0` 将目标速度清零。使用浏览器查看仿真时，在命令末尾加上 `--viewer viser`，仍在终端输入按键。
 
+## 雷达版运控（进行中，分支 `lidar-nav`）
+
+新任务 `Mjlab-Velocity-Lidar-XGB`。策略不再使用真值线速度和真值高度图，改用虚拟雷达（Livox Mid-360，俯仰 30°）建的高度图，以及由最近 6 帧本体数据估计的线速度。它从零训练，不加载 `model_9999.pt`。
+
+```
+雷达点云 + 速度推算定位 → 12×12 m 滚动高度图 → 脚下 187 点 ×（高度、是否看到过）─┐
+6 帧本体数据（6×45）→ 速度估计器 → 线速度 3 ─────────────────────────────┴→ 策略（422 维）→ 12 个关节
+```
+
+按顺序执行，前一步通过再做下一步：
+
+```bash
+# 1. 快速检查：观测维度、运动学、187 点顺序、速度推算
+.mjlab/.venv/bin/python locomotion_controller/checks/check_lidar_loco.py
+# 2. 建图误差、覆盖率和图片，结果在 logs/mapping_check/
+.mjlab/.venv/bin/python locomotion_controller/checks/check_mapping.py
+# 3. 测速和显存：4096/2048 环境 × 2000/1000 射线每帧
+.mjlab/.venv/bin/python locomotion_controller/checks/benchmark.py
+# 4. 试跑 200 轮
+XGB_TASK=Mjlab-Velocity-Lidar-XGB bash locomotion_controller/run_train.sh --agent.max-iterations 200
+# 5. 正式训练 10000 轮
+XGB_TASK=Mjlab-Velocity-Lidar-XGB bash locomotion_controller/run_train.sh
+# 6. 验收：旧运控与新运控对比；导出 TorchScript 和 ONNX
+.mjlab/.venv/bin/python locomotion_controller/evaluate.py logs/rsl_rl/xgb_lidar_loco/<运行时间>/model_9999.pt
+.mjlab/.venv/bin/python locomotion_controller/export_policy.py logs/rsl_rl/xgb_lidar_loco/<运行时间>/model_9999.pt
+```
+
+环境数用 `--env.scene.num-envs 2048` 修改；每个控制步的射线数在 `perception/lidar.py` 的 `rays_per_step` 修改，一帧为它的 5 倍。
+
+训练曲线重点看：`Mean estimator_mse loss`（估计速度的均方误差）、`Curriculum/truth_pose_ratio`（用真值位姿帮忙拼地图的狗占比，1500 ~ 4000 轮从 1 降到 0）、`Curriculum/sparse_obstacles/*`（高障碍地形上的奖励和摔倒率）。**第 4000 轮以后的权重才可用于验收。**
+
+已知简化：
+- 雷达只扫地形，不会扫到狗自己的腿。为此新任务把狗的碰撞体移到几何组 3，接触不受影响。
+- 雷达看不到身后和脚边。后退、侧移、原地转弯时脚下大多是没看到的区域，运控靠"是否看到过"通道学会盲走。
+- critic 的真值高度图从机身上方 1.5 m 向下打，否则射线起点会落在高箱子内部，看不到墙。
+
+| 目录 | 内容 |
+|---|---|
+| `perception/` | 虚拟雷达、速度推算、高度图，运控和导航共用 |
+| `locomotion_controller/lidar_loco/` | 新运控的环境、模型、PPO |
+| `locomotion_controller/xgb_ct/` | 原有任务和机器人模型 |
+
 ## 相对平地实验的变化
 
 | 项目 | 平地 | 本实验 |

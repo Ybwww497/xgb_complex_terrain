@@ -2,7 +2,7 @@
 Standalone WASD manual teleoperation script for XGB in mjlab.
 
 Usage:
-  /mnt/mjlab/.venv/bin/python play_manual.py Mjlab-Velocity-Rough-XGB \
+  .mjlab/.venv/bin/python locomotion_controller/play_manual.py Mjlab-Velocity-Rough-XGB \
     --checkpoint-file logs/rsl_rl/xgb_complex_terrain/2026-11-10_14-47-29/model_9999.pt \
     --num-envs 1 \
     --viewer native
@@ -20,9 +20,11 @@ import sys
 import threading
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+sys.path.insert(1, str(Path(__file__).resolve().parents[1]))  # 仓库根目录，用于导入 perception
 
 import torch
 
+import lidar_loco  # noqa: E402,F401  (registers Mjlab-Velocity-Lidar-XGB)
 import xgb_ct  # noqa: E402,F401  (registers Mjlab-Velocity-Rough-XGB)
 from mjlab.envs import ManagerBasedRlEnv  # noqa: E402
 from mjlab.rl import MjlabOnPolicyRunner, RslRlVecEnvWrapper  # noqa: E402
@@ -195,7 +197,8 @@ def main() -> None:
     vx, vy, wz = controller.get()
     cmd = getattr(twist_term, "vel_command_b", twist_term.command) # getattr()函数，去twist_term里找vel_command_b赋值给cmd，如果没有这个属性，就用twist_term.command
     cmd[:, 0], cmd[:, 1], cmd[:, 2] = vx, vy, wz                   # ：指代所有的并行环境，如果有多个机器狗，都给它们赋予这三个速度
-    obs["actor"][:, 45:48] = cmd                                   # 把速度指令写进本次策略观测
+    if "actor" in obs.keys():  # 雷达版观测带历史，不改写；指令从下一步起生效
+      obs["actor"][:, 45:48] = cmd                                 # 把速度指令写进本次策略观测
     return policy(obs)
 
   #ad_label = "左右转(wz)" if args.ad_turn else "左右平移(vy)"
