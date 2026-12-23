@@ -110,10 +110,10 @@ def lidar_loco_env_cfg(play: bool = False) -> ManagerBasedRlEnvCfg:
   if not play:
     cfg.curriculum["truth_pose_ratio"] = CurriculumTermCfg(
       func=loco_mdp.truth_pose_ratio,
-      # 轮数 [自定]，方案 5.4 节。
+      # 轮数 [自定]，方案 5.4 节。旧版约 1700 轮才学会走、3000 轮地形等级才稳定，故从 3000 轮起撤。
       params={
-        "start_iter": 1500,
-        "end_iter": 4000,
+        "start_iter": 3000,
+        "end_iter": 5000,
         "steps_per_iter": NUM_STEPS_PER_ENV,
       },
     )

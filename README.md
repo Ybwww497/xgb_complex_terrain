@@ -96,7 +96,7 @@ XGB_TASK=Mjlab-Velocity-Lidar-XGB bash locomotion_controller/run_train.sh
 
 环境数用 `--env.scene.num-envs 2048` 修改；每个控制步的射线数在 `perception/lidar.py` 的 `rays_per_step` 修改，一帧为它的 5 倍。
 
-训练曲线重点看：`Mean estimator_mse loss`（估计速度的均方误差）、`Curriculum/truth_pose_ratio`（用真值位姿帮忙拼地图的狗占比，1500 ~ 4000 轮从 1 降到 0）、`Curriculum/sparse_obstacles/*`（高障碍地形上的奖励和摔倒率）。**第 4000 轮以后的权重才可用于验收。**
+训练曲线重点看：`Mean estimator_mse loss`（估计速度的均方误差）、`Curriculum/truth_pose_ratio`（用真值位姿帮忙拼地图的狗占比，3000 ~ 5000 轮从 1 降到 0）、`Curriculum/sparse_obstacles/*`（高障碍地形上的奖励和摔倒率）。**第 5000 轮以后的权重才可用于验收。**
 
 已知简化：
 - 雷达只扫地形，不会扫到狗自己的腿。为此新任务把狗的碰撞体移到几何组 3，接触不受影响。
