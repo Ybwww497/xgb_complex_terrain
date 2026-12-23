@@ -60,11 +60,16 @@ class NavAction(ActionTerm):
     """运控最近一次估计的线速度。"""
     self._low = torch.tensor(cfg.low, device=device)
     self._high = torch.tensor(cfg.high, device=device)
+    self.limit_reverse = torch.ones(n, dtype=torch.bool, device=device)
+    """是否按身后看清的比例限制后退。检查和评估时可以关掉。"""
+    self.reverse_limited = torch.zeros(n, dtype=torch.bool, device=device)
+    """本步的后退速度是否被限制了。"""
     self._substep = 0
     self._obs: TensorDict | None = None
-    # 导航的感知快照：地图、射线、终点相对位置。
+    # 导航的感知快照：地图、射线、身后看清的比例、终点相对位置。
     self.nav_map = torch.zeros(n, 2, 40, 40, device=device)
     self.nav_rays = torch.zeros(n, 60, device=device)
+    self.rear_seen = torch.zeros(n, device=device)
     self.nav_goal = torch.zeros(n, 2, device=device)
 
   @property
@@ -81,11 +86,16 @@ class NavAction(ActionTerm):
     self.joints.reset(env_ids)
 
   def process_actions(self, actions: torch.Tensor) -> None:
-    # 网络输出（已过安全层）→ 平滑 → 截断。
+    # 网络输出（已过安全层）→ 平滑 → 截断 → 限制后退。
     self._raw[:] = actions
     alpha = self.cfg.smoothing
     command = alpha * actions + (1.0 - alpha) * self.command
-    self.command[:] = command.clamp(self._low, self._high)
+    command = command.clamp(self._low, self._high)
+    # 雷达看不到身后，安全层躲不开没看到的障碍。因此身后看清多少，就允许退多快。[自定]
+    slowest = self._low[0] * self.rear_seen
+    self.reverse_limited = self.limit_reverse & (command[:, 0] < slowest - 1e-3)
+    command[:, 0] = torch.where(self.reverse_limited, slowest, command[:, 0])
+    self.command[:] = command
     self._substep = 0
     obs = {name: self._env.obs_buf[name].clone() for name in LOCO_GROUPS}
     # 运控训练时，新指令出现在当前帧的观测里；这里的当前帧在新指令之前算好，需补写。
@@ -127,13 +137,15 @@ class NavAction(ActionTerm):
   def snapshot(self, mask: torch.Tensor | None = None) -> None:
     """保存导航要用的地图、射线和终点位置。终点位置由速度推算得到。"""
     p = self._env.perception
-    nav_map, rays = p.local_view()
+    nav_map, rays, rear = p.local_view()
     d = p.to_start_frame(self._env.nav.goal_w[:, :2]) - p.loc.pos[:, :2]
     c, s = torch.cos(p.loc.yaw), torch.sin(p.loc.yaw)
     goal = torch.stack([c * d[:, 0] + s * d[:, 1], -s * d[:, 0] + c * d[:, 1]], dim=-1)
     if mask is None:
       self.nav_map, self.nav_rays, self.nav_goal = nav_map, rays, goal
+      self.rear_seen = rear
     else:
       self.nav_map = torch.where(mask.view(-1, 1, 1, 1), nav_map, self.nav_map)
       self.nav_rays = torch.where(mask.unsqueeze(-1), rays, self.nav_rays)
+      self.rear_seen = torch.where(mask, rear, self.rear_seen)
       self.nav_goal = torch.where(mask.unsqueeze(-1), goal, self.nav_goal)

@@ -248,8 +248,13 @@ class Perception:
     c, s = torch.cos(self._start_yaw), torch.sin(self._start_yaw)
     return torch.stack([c * d[:, 0] + s * d[:, 1], -s * d[:, 0] + c * d[:, 1]], dim=-1)
 
-  def local_view(self) -> tuple[torch.Tensor, torch.Tensor]:
-    """给导航的地图 [B, 2, 40, 40] 和安全层用的射线 [B, 60]，见 LocalGrid。"""
+  def local_view(self) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
+    """导航地图 [B, 2, 40, 40]、安全层的射线 [B, 60]、身后看清的比例 [B]，见 LocalGrid。"""
     height, seen = self.map.lookup(self.grid.points(self.loc.pos[:, :2], self.loc.yaw))
     height = height - (self.loc.pos[:, 2] - self.drop).unsqueeze(-1)
-    return self.grid.navigation_map(height, seen), self.grid.rays(height, seen)
+    grid = self.grid
+    return (
+      grid.navigation_map(height, seen),
+      grid.rays(height, seen),
+      grid.rear_seen(seen),
+    )

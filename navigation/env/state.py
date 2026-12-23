@@ -111,7 +111,7 @@ class NavState:
     return torch.stack([c * d[:, 0] + s * d[:, 1], -s * d[:, 0] + c * d[:, 1]], dim=-1)
 
   def local_view(self) -> tuple[torch.Tensor, torch.Tensor]:
-    """真值版的导航地图和射线，格式与 Perception.local_view 相同。"""
+    """真值版的导航地图和射线，格式与 Perception.local_view 的前两项相同。"""
     data, truth = self.robot.data, self.truth
     xy = data.root_link_pos_w[:, :2]
     height, seen = truth.lookup(truth.top, self.grid.points(xy, data.heading_w))

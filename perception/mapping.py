@@ -84,6 +84,7 @@ class LocalGrid:
   max_range = 3.0  # m [SEA go2_pos_config.py:ray2d]
   step_limit = 0.20  # m，相邻格高差超过它就不可通行 [自定]，依据见方案 8.4 节
   near_range, near_height = 0.6, 0.35  # m [自定]，见 rays
+  rear_length, rear_half_width = 0.8, 0.2  # m [自定]，见 rear_seen
 
   def __init__(self, device: str) -> None:
     axis = 4.0 - (torch.arange(self.size, device=device) + 0.5) * 0.1
@@ -100,6 +101,9 @@ class LocalGrid:
     row, col = (((4.0 - v) / 0.1).floor().long() for v in (x, y))
     self._ray_cells = (row * self.size + col).flatten()
     self._near = self.xy.norm(dim=-1) < self.near_range
+    x, y = self.xy[:, 0], self.xy[:, 1]
+    rear = (x < 0.0) & (x > -self.rear_length) & (y.abs() < self.rear_half_width)
+    self._rear_cells = rear.nonzero().flatten()
 
   def points(self, pos_xy: torch.Tensor, yaw: torch.Tensor) -> torch.Tensor:
     """各格中心在 pos_xy、yaw 所在坐标系中的位置 [B, 6400, 2]。"""
@@ -115,6 +119,13 @@ class LocalGrid:
     grid = torch.nn.functional.max_pool2d(grid, 2)
     seen = grid > -1.5
     return torch.cat([torch.where(seen, grid, 0.0), seen.float()], dim=1)
+
+  def rear_seen(self, seen: torch.Tensor) -> torch.Tensor:
+    """[B, 6400] → [B]，身后一块地面中看到过的比例，用来限制后退速度。
+
+    范围约为机身宽、从狗中心往后 0.8 m：中心到尾部约 0.28 m，再留约 0.5 m 停下来。
+    """
+    return seen[:, self._rear_cells].float().mean(dim=-1)
 
   def rays(self, height: torch.Tensor, seen: torch.Tensor) -> torch.Tensor:
     """[B, 6400] 高度 → [B, 60] 各方向到最近的不可通行格子的距离，没有则为 3 m。

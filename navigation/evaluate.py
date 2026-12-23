@@ -3,7 +3,7 @@
   1 直线奔向终点        最低基线
   2 RL，关闭安全层      网络仍是带安全层训练的，不是严格的消融实验
   3 RL + 安全层         本方案
-  4 同 3，但地图和定位用真值   看感知误差造成多少损失，不是部署方案
+  4 同 3，但地图和定位用真值   看感知误差造成多少损失，不是部署方案；不限制后退
 用法：python navigation/evaluate.py <导航 model_*.pt> --loco <运控 model_*.pt>
 """
 
@@ -37,6 +37,7 @@ OUTCOMES = {
   "standing_still": "不动",
   "time_out": "超时",
 }
+DIRECTIONS = ("前", "侧", "后")  # 以 60°、120° 为界
 GROUNDS = {"flat": "平地", "stairs": "台阶", "slope": "斜坡", "rough": "起伏"}
 
 Policy = Callable[[TensorDict], torch.Tensor]
@@ -79,12 +80,21 @@ def with_truth(policy: Policy) -> Policy:
 
 
 @torch.no_grad()
-def rollout(env: ManagerBasedRlEnv, policy: Policy, max_steps: int = 610) -> dict:
+def rollout(
+  env: ManagerBasedRlEnv,
+  policy: Policy,
+  max_steps: int = 610,
+  limit_reverse: bool = True,
+) -> dict:
   """每个环境只记录第一局。"""
   torch.manual_seed(SEED)
   obs, _ = env.reset()
   nav, p, n = env.nav, env.perception, env.num_envs
   data = nav.robot.data
+  term = env.action_manager.get_term("velocity")
+  term.limit_reverse[:] = limit_reverse
+  limited = torch.zeros(n, device=DEVICE)
+  side = np.full(n, "", dtype=object)  # 第一次碰到障碍（机身或腿）时，它在哪个方向
   running = torch.ones(n, dtype=torch.bool, device=DEVICE)
   outcome = np.full(n, "time_out", dtype=object)
   steps, length, drift = (torch.zeros(n, device=DEVICE) for _ in range(3))
@@ -100,7 +110,13 @@ def rollout(env: ManagerBasedRlEnv, policy: Policy, max_steps: int = 610) -> dic
     done = (terminated | truncated) & running
     for name in OUTCOMES:
       outcome[(env.termination_manager.get_term(name) & done).cpu().numpy()] = name
-    touched |= running & (env.reward_manager._step_reward[:, _index(env, "collision")] < 0)
+    touch = touching(env) & running
+    first = (touch & ~touched).cpu().numpy()
+    touched |= touch
+    angle = nav.grid.angles[nav.rays.argmin(dim=-1)]
+    sector = (angle.cos() < 0.5).long() + (angle.cos() < -0.5).long()
+    side[first] = np.array(DIRECTIONS, dtype=object)[sector.cpu().numpy()[first]]
+    limited += term.reverse_limited & running
     steps += running
     running &= ~done
     # 结束的环境已被重置，位置不再有意义。
@@ -116,14 +132,18 @@ def rollout(env: ManagerBasedRlEnv, policy: Policy, max_steps: int = 610) -> dic
     "length": length.cpu().numpy(),
     "drift": drift.cpu().numpy(),
     "touched": touched.cpu().numpy(),
+    "limited": (limited / steps).cpu().numpy(),
+    "side": side,
     "tracks": np.stack(tracks, axis=1),
     "start": start,
     "goal": goal,
   }
 
 
-def _index(env: ManagerBasedRlEnv, reward: str) -> int:
-  return env.reward_manager.active_terms.index(reward)
+def touching(env: ManagerBasedRlEnv) -> torch.Tensor:
+  """本步内机身或腿是否碰到过障碍，即 collision 惩罚是否生效。"""
+  index = env.reward_manager.active_terms.index("collision")
+  return env.reward_manager._step_reward[:, index] < 0
 
 
 def room_cells(env: ManagerBasedRlEnv, level: int, column: int, name: str) -> np.ndarray:
@@ -176,6 +196,10 @@ def summarize(run: dict, shortest: np.ndarray, mask: np.ndarray) -> dict:
   result["SPL"] = float((ok * best / np.maximum(run["length"][mask], best)).mean())
   result["成功用时s"] = float(run["seconds"][mask][ok].mean()) if ok.any() else None
   result["碰过障碍"] = float(run["touched"][mask].mean())
+  result |= {f"碰到{d}方": float((run["side"][mask] == d).mean()) for d in DIRECTIONS}
+  result["后退被限速"] = float(run["limited"][mask].mean())
+  early = run["tracks"][mask][:, : round(5.0 / 0.1) + 1]
+  result["前5秒走了m"] = float(np.linalg.norm(np.diff(early, axis=1), axis=-1).sum(1).mean())
   result["定位误差中位m"] = float(np.median(run["drift"][mask]))
   return result
 
@@ -250,7 +274,7 @@ def main() -> None:
   tier = np.array(tiers)
   runs, table = {}, {}
   for method, policy in methods.items():
-    runs[method] = run = rollout(env, policy)
+    runs[method] = run = rollout(env, policy, limit_reverse=method[0] != "4")
     masks = {f"难度{t}": tier == t for t in TIERS}
     masks |= {g: ground == g for g in GROUNDS.values()}
     table[method] = {k: summarize(run, shortest, m) for k, m in masks.items() if m.any()}
@@ -266,6 +290,13 @@ def main() -> None:
       rates = " | ".join(f"{r[c]:.1%}" for c in columns_shown)
       seconds = "—" if r["成功用时s"] is None else f"{r['成功用时s']:.1f}"
       print(f"| {group} | {method} | {r['局数']} | {rates} | {r['SPL']:.2f} | {seconds} |")
+  extra = [*(f"碰到{d}方" for d in DIRECTIONS), "后退被限速", "前5秒走了m"]
+  print("\n| 分组 | 方法 | " + " | ".join(extra) + " |\n|" + "---|" * (len(extra) + 2))
+  for group in table["1 直线"]:
+    for method, groups in table.items():
+      *rates, early = (groups[group][k] for k in extra)
+      shown = " | ".join(f"{r:.1%}" for r in rates)
+      print(f"| {group} | {method} | {shown} | {early:.1f} |")
   middle = np.flatnonzero(tier == "中")
   plot_tracks(env, runs, out / "tracks.png", middle[:8].tolist())
   print(f"结果和轨迹图：{out}")

@@ -4,6 +4,7 @@
   parity  导航环境里的运控，与运控训练环境里的观测和动作是否一致
   rays    雷达射线与真值射线的误差；最陡的斜坡、台阶是否被误判为障碍
   wall    直冲墙壁：有安全层时应停住，没有时应撞上
+  reverse 身后有没见过的墙时命令后退：应不撞；走过一段再原路后退：应能退
   run     不训练，用"直线奔向终点"跑通环境，统计结局并画轨迹
 用法：python navigation/checks/check_navigation.py [项目 ...] [--loco <运控 model_*.pt>]
 不给 --loco 时用旧运控 model_9999（读真值地形和速度）代替，只用来检查环境本身。
@@ -279,6 +280,52 @@ def check_wall(loco: str) -> None:
   assert crashed[safe].sum() < crashed[~safe].sum(), "安全层没有减少撞墙"
 
 
+def check_reverse(loco: str) -> None:
+  """狗背对墙，尾后约 1 m 是墙，雷达看不到。前 4 只不限制后退，后 4 只限制。"""
+  env = make_env(loco, [0] * 8, [0, 1, 2, 3] * 2, [0] * 8)
+  term, nav = env.action_manager.get_term("velocity"), env.nav
+  terrain, data = env.scene.terrain, nav.robot.data
+  # 第 0 对起点的朝向是 +x。放到 x 方向的墙前 1.3 m，选一处前后左右都空的 y。
+  for column in range(4):
+    top = torch.tensor(ev.room_cells(env, 0, column, "top"))
+    clear = [y for y in range(12, 88) if float(top[6:60, y - 6 : y + 6].max()) < 0.1]
+    assert clear, "这个房间里找不到空地"
+    corner = ev.SIZE * (
+      torch.tensor([0.0, column]) - torch.tensor(terrain.terrain_origins.shape[:2]) / 2
+    )
+    spot = corner + torch.tensor([1.8, clear[len(clear) // 2] * 0.1])
+    terrain.flat_patches["start"][0, column, 0, :2] = spot.to(DEVICE)
+  limited = torch.arange(8, device=DEVICE) >= 4
+  term.limit_reverse[:] = limited
+  back = torch.tensor([[-0.5, 0.0, 0.0]] * 8, device=DEVICE)
+
+  env.reset()
+  # 后退时后腿比机身先碰到墙，所以统计机身和腿的任何接触。
+  crashed = torch.zeros(8, dtype=torch.bool, device=DEVICE)
+  body = crashed.clone()
+  for _ in range(45):
+    env.step(back)
+    crashed |= ev.touching(env)
+    body |= env.termination_manager.get_term("hard_collision")
+  print(f"  直接后退：不限制时 4 只撞 {int(crashed[~limited].sum())} 只，"
+        f"限制时撞 {int(crashed[limited].sum())} 只（其中机身撞到 {int(body.sum())} 只）")
+  env.reset()
+  start_seen = term.rear_seen[limited].mean()
+  for _ in range(25):
+    env.step(-back * 1.6)
+  walked_seen = term.rear_seen[limited].mean()
+  speeds = []
+  for step in range(18):
+    env.step(back)
+    if step >= 8:
+      speeds.append(data.root_link_lin_vel_b[limited, 0].clone())
+  speed = float(torch.stack(speeds).mean())
+  print(f"  身后看清的比例：开局 {start_seen:.0%}，前进约 2 m 后 {walked_seen:.0%}；"
+        f"此时后退速度 {speed:.2f} m/s")
+  assert crashed[~limited].any() and not crashed[limited].any(), "限制后退没有起作用"
+  assert speed < -0.3, "走过的路也退不回去"
+
+
 def check_run(loco: str) -> None:
   rooms = [(level, column) for level in (0, 4, 9) for column in (0, 4, 6, 8)]
   env = make_env(loco, [r[0] for r in rooms], [r[1] for r in rooms], [0] * len(rooms))
@@ -297,6 +344,7 @@ CHECKS = {
   "parity": check_parity,
   "rays": check_rays,
   "wall": check_wall,
+  "reverse": check_reverse,
   "run": check_run,
 }
 
